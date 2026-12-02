@@ -41,3 +41,6 @@ Thumbs.db
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Generated output of the dashboard (the temp folder itself is kept via .gitkeep)
+temp/*.csv
