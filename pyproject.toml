@@ -1,0 +1,16 @@
+[project]
+name = "aai-hypr-dashboard"
+version = "0.1.0"
+description = "A Python dashboard for a hydraulic pump, prepared using agentic AI"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pandas>=3.1.2",
+    "plotly>=7.2.0",
+    "streamlit>=1.68.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
