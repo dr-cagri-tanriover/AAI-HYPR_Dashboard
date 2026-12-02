@@ -1,6 +1,6 @@
-"""HYPR press dashboard: F01, load a CSV file and play it back row by row.
+"""HYPR press dashboard: load a CSV file and play it back row by row.
 
-Run with:  streamlit run src/app.py
+Run with:  uv run streamlit run src/app.py
 """
 
 from __future__ import annotations
@@ -10,17 +10,19 @@ import time
 import streamlit as st
 
 import playback
+import recorder
+import visuals
 from data_loader import READING_COLUMNS, TIME_COLUMN, ColumnSpec, PressData, ValidationError, load_press_csv
 from playback import PlaybackState, Status
 
 LARGE_FONT_CSS = """
 <style>
-html { font-size: 20px; }                       /* scales every rem-based Streamlit size */
-.block-container { padding-top: 2rem; max-width: 100%; }
-[data-testid="stMetricValue"] { font-size: 2.6rem; }
-[data-testid="stMetricLabel"] p { font-size: 1.1rem; }
-.stButton button { font-size: 1.2rem; padding: 0.5rem 1.5rem; }
-.limits { font-size: 0.9rem; opacity: 0.7; margin-top: -0.6rem; }
+html { font-size: 18px; }                       /* scales every rem-based Streamlit size */
+.block-container { padding-top: 4rem; padding-bottom: 0.5rem; max-width: 100%; }
+[data-testid="stVerticalBlock"] { gap: 0.6rem; }
+.stButton button { font-size: 1.2rem; padding: 0.4rem 1.5rem; }
+.match { font-size: 2.1rem; font-weight: 700; line-height: 1.2; }
+.match small { font-size: 1.1rem; font-weight: 400; opacity: 0.75; }
 </style>
 """
 
@@ -28,12 +30,15 @@ html { font-size: 20px; }                       /* scales every rem-based Stream
 # ---- helpers ---------------------------------------------------------------
 
 
-def label(spec: ColumnSpec) -> str:
-    return f"{spec.name.replace('_', ' ')} ({spec.unit})"
-
-
 def fmt(value: float, spec: ColumnSpec) -> str:
     return f"{value:.{spec.decimals}f}"
+
+
+def reset_run() -> None:
+    """Discard any partly recorded output and hide the match percentage."""
+    press = st.session_state.press
+    st.session_state.recorder = recorder.recorder_for(press) if press is not None else None
+    st.session_state.match = None
 
 
 def _set(new_state: PlaybackState) -> None:
@@ -42,14 +47,17 @@ def _set(new_state: PlaybackState) -> None:
 
 
 def on_start() -> None:
+    if st.session_state.playback.status is Status.IDLE:
+        reset_run()  # a new run begins
     _set(playback.start(st.session_state.playback))
 
 
 def on_pause() -> None:
-    _set(playback.pause(st.session_state.playback))
+    _set(playback.pause(st.session_state.playback))  # keeps the recording
 
 
 def on_restart() -> None:
+    reset_run()  # partial output is thrown away, the percentage is hidden
     _set(playback.restart(st.session_state.playback))
 
 
@@ -62,55 +70,65 @@ def sync_with_upload(upload) -> None:
     st.session_state.press = None
     st.session_state.error = None
     st.session_state.playback = None
-    if upload is None:
-        return
-    try:
-        press = load_press_csv(upload)
-    except ValidationError as exc:
-        st.session_state.error = str(exc)
-        return
-    st.session_state.press = press
-    st.session_state.playback = playback.new_playback(press.n_rows)
+    if upload is not None:
+        try:
+            press = load_press_csv(upload)
+        except ValidationError as exc:
+            st.session_state.error = str(exc)
+        else:
+            st.session_state.press = press
+            st.session_state.playback = playback.new_playback(press.n_rows)
+    reset_run()
+
+
+def record_displayed(press: PressData, state: PlaybackState, displayed: dict[str, str]) -> None:
+    """Record the row just shown. After the last row, save the file and compare it with the source."""
+    rec: recorder.DisplayRecorder = st.session_state.recorder
+    rec.record(state.row, displayed)
+    if state.status is Status.FINISHED and st.session_state.match is None and rec.rows:
+        st.session_state.match = recorder.save_and_compare(rec, press, recorder.OUTPUT_PATH)
 
 
 # ---- display ---------------------------------------------------------------
 
 
 def render_data(press: PressData, state: PlaybackState) -> None:
-    """Progress, current readings and history up to the current row."""
+    """Progress, dial and thermometers for the current row."""
     if state.row == 0:
         st.info("Press Start to begin playback.")
         return
 
-    frame = press.frame.iloc[: state.row]
-    current = frame.iloc[-1]
+    row = press.frame.iloc[state.row - 1]
+    displayed = {name: fmt(row[name], spec) for name, spec in press.columns.items()}
     time_spec = press.columns[TIME_COLUMN]
+    # Record what this run of the script displays; after the last row this also saves the
+    # file and works out the match, so the percentage can be shown in the same draw.
+    record_displayed(press, state, displayed)
 
-    st.progress(state.progress, text=f"Row {state.row} of {state.n_rows}")
-    st.markdown(f"### Sample time: {fmt(current[TIME_COLUMN], time_spec)} {time_spec.unit} since the start")
-
-    tiles = st.columns(len(READING_COLUMNS))
-    for tile, name in zip(tiles, READING_COLUMNS):
-        spec = press.columns[name]
-        limits = spec.limits
-        with tile:
-            st.metric(label(spec), fmt(current[name], spec))
-            st.markdown(
-                f"<div class='limits'>Min {limits.minimum:g} · Typ {limits.typical:g} · Max {limits.maximum:g}</div>",
-                unsafe_allow_html=True,
-            )
-
-    st.subheader("History (newest first)")
-    st.dataframe(
-        frame.iloc[::-1],
-        hide_index=True,
-        width="stretch",
-        height=420,
-        column_config={
-            name: st.column_config.NumberColumn(label(spec), format=f"%.{spec.decimals}f")
-            for name, spec in press.columns.items()
-        },
+    left, right = st.columns([3, 2])
+    left.markdown(
+        f"#### Row {state.row} of {state.n_rows} &nbsp;·&nbsp; Sample time: {displayed[TIME_COLUMN]} {time_spec.unit} since the start"
     )
+    match = st.session_state.match
+    if match is not None:
+        right.markdown(
+            f"<div class='match'>Match with source file: {match.text} "
+            f"<small>({match.matching} of {match.total} rows)</small></div>",
+            unsafe_allow_html=True,
+        )
+    st.progress(state.progress)
+
+    # Oil pressure: a large dial on its own.
+    st.markdown(
+        visuals.dial_svg(float(row["Oil_Pressure"]), press.columns["Oil_Pressure"], visuals.SCALES["Oil_Pressure"]),
+        unsafe_allow_html=True,  # st.html strips SVG, st.markdown keeps it
+    )
+
+    # The other five readings: themed thermometers in a row under the dial.
+    thermometer_names = [n for n in READING_COLUMNS if n != "Oil_Pressure"]
+    for column, name in zip(st.columns(len(thermometer_names)), thermometer_names):
+        svg = visuals.thermometer_svg(float(row[name]), press.columns[name], visuals.SCALES[name], visuals.THEMES[name])
+        column.markdown(svg, unsafe_allow_html=True)
 
 
 def playback_view(press: PressData, speed: float) -> None:
@@ -128,13 +146,13 @@ def playback_view(press: PressData, speed: float) -> None:
 
 st.set_page_config(page_title="HYPR Press Dashboard", layout="wide")
 st.markdown(LARGE_FONT_CSS, unsafe_allow_html=True)
-st.title("HYPR Press Dashboard")
-
-for key in ("press", "error", "playback"):
+for key in ("press", "error", "playback", "recorder", "match"):
     st.session_state.setdefault(key, None)
 st.session_state.setdefault("last_tick", 0.0)
 
-left, right = st.columns([3, 2])
+title, left, right = st.columns([3, 4, 3])
+with title:
+    st.markdown("## HYPR Press Dashboard")
 with left:
     upload = st.file_uploader("Select a press data file (CSV)", type=["csv"])
 with right:
@@ -158,9 +176,7 @@ if st.session_state.error:
 loaded = state is not None
 status = state.status if loaded else None
 b_start, b_pause, b_restart, _ = st.columns([1, 1, 1, 5])
-b_start.button(
-    "Start", on_click=on_start, disabled=status not in (Status.IDLE, Status.PAUSED), width="stretch"
-)
+b_start.button("Start", on_click=on_start, disabled=status not in (Status.IDLE, Status.PAUSED), width="stretch")
 b_pause.button("Pause", on_click=on_pause, disabled=status is not Status.PLAYING, width="stretch")
 b_restart.button(
     "Replay" if status is Status.FINISHED else "Restart",

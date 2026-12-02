@@ -34,6 +34,21 @@ uv lock
 uv pip compile pyproject.toml -o requirements.txt
 ```
 
+## What the dashboard shows
+
+- **Oil pressure** on a large dial (scale 100 to 200) with the needle, exact value, and Min, Typical and Max marked.
+- **The other five readings** on themed thermometers under the dial (oil temperature, pump vibration, cycle time, oil level, filter pressure).
+- Values between Min and Max (inclusive) are green, anything outside is red. If a value is beyond the end of a scale, the needle or fill stops at the end of the scale and the exact number is still shown.
+- Min, Typical and Max come from each file's headers, for example `Oil_Pressure-(bar)-[140;160;180]`.
+
+## Last displayed file and match percentage
+
+While a file plays, the dashboard records the rows exactly as they are displayed. After the whole file has played once, it
+writes `temp/last_displayed_SDR_file.csv` (same format as the source file, overwriting the previous one), compares each row with the
+same-numbered row of the source file and shows the percentage of matching rows (100.0% expected). The percentage is hidden until a
+full playback has finished, and again on Restart or when a new file is chosen. A partial run (restart, or a new file before the last
+row) writes nothing. The `temp` folder is tracked in git through `temp/.gitkeep`; the generated CSV is ignored.
+
 ## Running the dashboard
 
 uv runs commands inside the project's `.venv`, so no activation is needed:
