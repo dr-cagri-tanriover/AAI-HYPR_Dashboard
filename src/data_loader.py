@@ -61,6 +61,7 @@ class ColumnSpec:
     unit: str
     limits: Limits | None  # None for Sample_Time
     decimals: int  # most decimal places found in the column's data
+    header: str = ""  # the header text exactly as written in the file
 
 
 @dataclass(frozen=True)
@@ -178,6 +179,7 @@ def load_press_csv(source: bytes | str | os.PathLike | BinaryIO) -> PressData:
             unit=unit,
             limits=None if name == TIME_COLUMN else limits,
             decimals=_decimals(texts),
+            header=header,
         )
 
     return PressData(frame=pd.DataFrame(values), columns=specs)
