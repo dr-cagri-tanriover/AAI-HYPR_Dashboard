@@ -1,0 +1,199 @@
+import re
+
+import pytest
+
+from conftest import SAMPLE_CSV
+from data_loader import Limits, load_press_csv
+from visuals import (
+    GREEN,
+    RED,
+    SCALES,
+    THEMES,
+    dial_svg,
+    is_in_range,
+    needle_angle,
+    scale_fraction,
+    status_color,
+    thermometer_svg,
+)
+
+LIMITS = Limits(140.0, 160.0, 180.0)
+
+
+@pytest.fixture(scope="module")
+def columns():
+    return load_press_csv(SAMPLE_CSV).columns
+
+
+# ---- scales ----------------------------------------------------------------
+
+
+def test_scales_are_the_agreed_ranges():
+    assert SCALES == {
+        "Oil_Pressure": (100.0, 200.0),
+        "Oil_Temperature": (30.0, 70.0),
+        "Pump_Vibration": (0.0, 3.0),
+        "Cycle_Time": (25.0, 35.0),
+        "Oil_Level": (60.0, 100.0),
+        "Filter_Pressure": (0.0, 3.0),
+    }
+
+
+def test_every_reading_after_oil_pressure_has_its_own_theme():
+    assert THEMES == {
+        "Oil_Temperature": "thermometer",
+        "Pump_Vibration": "zigzag",
+        "Cycle_Time": "clock",
+        "Oil_Level": "tank",
+        "Filter_Pressure": "gauge_tube",
+    }
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [(100, 0.0), (150, 0.5), (200, 1.0), (50, 0.0), (250, 1.0), (-1e9, 0.0), (1e9, 1.0)],
+)
+def test_scale_fraction_stops_at_the_scale_ends(value, expected):
+    assert scale_fraction(value, 100, 200) == expected
+
+
+@pytest.mark.parametrize("value, angle", [(100, 0), (150, 90), (200, 180), (90, 0), (260, 180)])
+def test_needle_angle_stops_at_the_end_of_the_scale(value, angle):
+    assert needle_angle(value, 100, 200) == angle
+
+
+# ---- in-range rule and colour ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value, in_range",
+    [
+        (140.0, True),  # equal to Min
+        (180.0, True),  # equal to Max
+        (160.0, True),
+        (139.9, False),  # just below Min
+        (180.1, False),  # just above Max
+        (100.0, False),
+        (250.0, False),  # beyond the scale
+    ],
+)
+def test_range_rule_at_the_boundaries_one_decimal(value, in_range):
+    assert is_in_range(value, LIMITS, decimals=1) is in_range
+    assert status_color(value, LIMITS, decimals=1) == (GREEN if in_range else RED)
+
+
+def test_range_rule_rounds_to_the_data_decimals():
+    vib = Limits(1.0, 1.8, 2.8)
+    assert is_in_range(2.8, vib, 2) and is_in_range(1.0, vib, 2)
+    assert not is_in_range(2.81, vib, 2) and not is_in_range(0.99, vib, 2)
+    # Float noise just past a limit is still "equal to the limit" at 2 decimals.
+    assert is_in_range(2.8000000000000003, vib, 2)
+    assert is_in_range(0.9999999999999999, vib, 2)
+
+
+# ---- dial ------------------------------------------------------------------
+
+
+def needle_rotation(svg: str) -> float:
+    """Rotation in degrees of the needle polygon (0 = pointing straight up)."""
+    match = re.search(r'class="needle"[^>]*transform="rotate\((-?[\d.]+) ', svg)
+    return float(match.group(1))
+
+
+def test_dial_scale_marks_value_and_unit(columns):
+    svg = dial_svg(150.0, columns["Oil_Pressure"])
+    assert svg.startswith("<svg") and svg.endswith("</svg>")
+    for text in (">100<", ">Min 140<", ">Typ 160<", ">Max 180<", ">200<"):
+        assert text in svg
+    assert "150.0" in svg and "bar" in svg
+    assert "Oil Pressure" in svg
+
+
+@pytest.mark.parametrize("value, rotation", [(100.0, -90), (150.0, 0), (160.0, 18), (200.0, 90)])
+def test_dial_needle_position(columns, value, rotation):
+    assert needle_rotation(dial_svg(value, columns["Oil_Pressure"])) == pytest.approx(rotation, abs=0.01)
+
+
+def test_dial_needle_and_value_colour_follow_the_range_rule(columns):
+    spec = columns["Oil_Pressure"]
+    inside = dial_svg(160.0, spec)
+    assert f'class="needle" points="' in inside and inside.count(f'fill="{GREEN}"') >= 4  # zone, needle, hub, value
+    outside = dial_svg(135.0, spec)
+    assert 'class="needle"' in outside and re.search(rf'class="needle"[^>]*fill="{RED}"', outside)
+    assert re.search(rf'class="needle"[^>]*fill="{GREEN}"', inside)
+
+
+def test_dial_boundary_values_are_green(columns):
+    spec = columns["Oil_Pressure"]
+    for value in (140.0, 180.0):
+        assert re.search(rf'class="needle"[^>]*fill="{GREEN}"', dial_svg(value, spec))
+    for value in (139.9, 180.1):
+        assert re.search(rf'class="needle"[^>]*fill="{RED}"', dial_svg(value, spec))
+
+
+def test_dial_needle_stops_at_scale_end_but_shows_exact_number(columns):
+    spec = columns["Oil_Pressure"]
+    high = dial_svg(231.7, spec)
+    assert needle_rotation(high) == pytest.approx(90, abs=0.01)  # right end of the scale
+    assert "231.7" in high and re.search(rf'class="needle"[^>]*fill="{RED}"', high)
+    low = dial_svg(87.3, spec)
+    assert needle_rotation(low) == pytest.approx(-90, abs=0.01)  # left end of the scale
+    assert "87.3" in low
+
+
+def test_dial_has_red_green_red_zones(columns):
+    svg = dial_svg(160.0, columns["Oil_Pressure"])
+    zones = re.findall(r'<path d="M[^"]*" fill="(#[0-9a-f]{6})" fill-opacity="0.30"/>', svg)
+    assert zones == [RED, GREEN, RED]
+
+
+# ---- thermometers ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", list(THEMES))
+def test_thermometer_shows_exact_value_unit_and_limits(columns, name):
+    spec = columns[name]
+    svg = thermometer_svg(spec.limits.typical, spec, SCALES[name], THEMES[name])
+    assert svg.startswith("<svg") and svg.endswith("</svg>")
+    assert f"{spec.limits.typical:.{spec.decimals}f}" in svg
+    assert spec.unit in svg
+    for label, limit in (("Min", spec.limits.minimum), ("Typ", spec.limits.typical), ("Max", spec.limits.maximum)):
+        assert f"{label} {limit:g}" in svg
+
+
+def test_thermometer_colour_follows_the_range_rule_including_boundaries(columns):
+    spec = columns["Oil_Temperature"]  # limits 40 / 48 / 55
+    scale, theme = SCALES["Oil_Temperature"], THEMES["Oil_Temperature"]
+    for value in (40.0, 48.0, 55.0):
+        svg = thermometer_svg(value, spec, scale, theme)
+        assert GREEN in svg and RED not in svg
+    for value in (39.9, 55.1):
+        svg = thermometer_svg(value, spec, scale, theme)
+        assert RED in svg and GREEN not in svg
+
+
+def test_thermometer_fill_stops_at_scale_end_but_number_is_exact(columns):
+    spec = columns["Pump_Vibration"]  # scale 0 to 3
+    scale, theme = SCALES["Pump_Vibration"], THEMES["Pump_Vibration"]
+    over = thermometer_svg(3.4, spec, scale, theme)
+    at_end = thermometer_svg(3.0, spec, scale, theme)
+    assert "3.40" in over
+    assert over.replace("3.40", "3.00") == at_end  # identical drawing apart from the number
+    under = thermometer_svg(-0.5, spec, scale, theme)
+    zero = thermometer_svg(0.0, spec, scale, theme)
+    assert "-0.50" in under
+    assert under.replace("-0.50", "0.00") == zero
+
+
+def test_each_theme_draws_its_own_decoration(columns):
+    def svg_for(name):
+        spec = columns[name]
+        return thermometer_svg(spec.limits.typical, spec, SCALES[name], THEMES[name])
+
+    assert "<polyline" in svg_for("Pump_Vibration")  # zigzag ticks
+    assert "<polyline" not in svg_for("Oil_Temperature")
+    assert svg_for("Oil_Temperature").count("<circle") == 2  # bulb outline and bulb fill
+    assert "<ellipse" in svg_for("Oil_Level")  # liquid surface in the tank
+    assert svg_for("Cycle_Time").count("<circle") == 1 and "M" in svg_for("Cycle_Time")  # clock face
+    assert " A16 16" in svg_for("Filter_Pressure")  # gauge icon arc
+    assert len({svg_for(n) for n in THEMES}) == 5
