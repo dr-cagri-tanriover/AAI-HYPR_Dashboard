@@ -13,9 +13,11 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from enum import Enum
 
-MIN_SECONDS_PER_ROW = 0.25  # fastest allowed playback
-MAX_SECONDS_PER_ROW = 5.0
-DEFAULT_SECONDS_PER_ROW = 1.0
+# Playback speed is a multiplier: 1.0 = one row per second, 2.0 = two rows per
+# second, 0.5 = one row every two seconds. The cap keeps rows from being skipped.
+MIN_SPEED = 0.25
+MAX_SPEED = 5.0
+DEFAULT_SPEED = 1.0
 
 
 class Status(Enum):
@@ -74,13 +76,18 @@ def tick(state: PlaybackState) -> PlaybackState:
     return _at_row(state, state.row + 1)
 
 
-def clamp_seconds_per_row(seconds: float) -> float:
-    return min(max(seconds, MIN_SECONDS_PER_ROW), MAX_SECONDS_PER_ROW)
+def clamp_speed(speed: float) -> float:
+    return min(max(speed, MIN_SPEED), MAX_SPEED)
 
 
-def tick_due(last_tick: float, now: float, seconds_per_row: float) -> bool:
+def seconds_per_row(speed: float) -> float:
+    """Time between rows for a speed multiplier (1.0 gives 1 second)."""
+    return 1.0 / clamp_speed(speed)
+
+
+def tick_due(last_tick: float, now: float, speed: float) -> bool:
     """True once a full row interval has passed since the last tick.
 
     A small tolerance (10 percent) absorbs timer jitter.
     """
-    return now - last_tick >= 0.9 * clamp_seconds_per_row(seconds_per_row)
+    return now - last_tick >= 0.9 * seconds_per_row(speed)

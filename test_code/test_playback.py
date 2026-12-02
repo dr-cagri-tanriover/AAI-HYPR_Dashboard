@@ -1,13 +1,15 @@
 import pytest
 
 from playback import (
-    MAX_SECONDS_PER_ROW,
-    MIN_SECONDS_PER_ROW,
+    DEFAULT_SPEED,
+    MAX_SPEED,
+    MIN_SPEED,
     Status,
-    clamp_seconds_per_row,
+    clamp_speed,
     new_playback,
     pause,
     restart,
+    seconds_per_row,
     start,
     tick,
     tick_due,
@@ -103,18 +105,40 @@ def test_replay_after_finish_plays_all_rows_again():
     assert state.status is Status.FINISHED
 
 
-def test_speed_is_clamped_so_it_cannot_be_faster_than_the_minimum():
-    assert clamp_seconds_per_row(0.01) == MIN_SECONDS_PER_ROW
-    assert clamp_seconds_per_row(1.0) == 1.0
-    assert clamp_seconds_per_row(99) == MAX_SECONDS_PER_ROW
+def test_default_speed_is_one_row_per_second():
+    assert DEFAULT_SPEED == 1.0
+    assert seconds_per_row(1.0) == 1.0
+
+
+def test_higher_speed_means_faster_updates():
+    assert seconds_per_row(2.0) == 0.5  # two rows per second
+    assert seconds_per_row(4.0) == 0.25
+
+
+def test_lower_speed_means_slower_updates():
+    assert seconds_per_row(0.5) == 2.0  # one row every two seconds
+    assert seconds_per_row(0.25) == 4.0
+
+
+def test_speed_is_clamped_so_it_cannot_exceed_the_limits():
+    assert clamp_speed(100) == MAX_SPEED
+    assert clamp_speed(0.0) == MIN_SPEED
+    assert clamp_speed(1.0) == 1.0
+    assert seconds_per_row(100) == 1.0 / MAX_SPEED  # never faster than the cap
 
 
 def test_tick_due_waits_for_a_full_interval():
-    assert not tick_due(last_tick=100.0, now=100.2, seconds_per_row=1.0)
-    assert tick_due(last_tick=100.0, now=101.0, seconds_per_row=1.0)
-    assert tick_due(last_tick=100.0, now=100.95, seconds_per_row=1.0)  # jitter tolerance
+    assert not tick_due(last_tick=100.0, now=100.2, speed=1.0)
+    assert tick_due(last_tick=100.0, now=101.0, speed=1.0)
+    assert tick_due(last_tick=100.0, now=100.95, speed=1.0)  # jitter tolerance
 
 
-def test_tick_due_uses_the_clamped_interval():
-    assert not tick_due(last_tick=0.0, now=0.1, seconds_per_row=0.01)
-    assert tick_due(last_tick=0.0, now=MIN_SECONDS_PER_ROW, seconds_per_row=0.01)
+def test_tick_due_follows_the_speed():
+    assert tick_due(last_tick=0.0, now=0.5, speed=2.0)
+    assert not tick_due(last_tick=0.0, now=1.0, speed=0.5)
+    assert tick_due(last_tick=0.0, now=2.0, speed=0.5)
+
+
+def test_tick_due_uses_the_clamped_speed():
+    assert not tick_due(last_tick=0.0, now=0.1, speed=100)
+    assert tick_due(last_tick=0.0, now=1.0 / MAX_SPEED, speed=100)

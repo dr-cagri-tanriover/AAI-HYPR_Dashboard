@@ -113,10 +113,10 @@ def render_data(press: PressData, state: PlaybackState) -> None:
     )
 
 
-def playback_view(press: PressData, seconds_per_row: float) -> None:
+def playback_view(press: PressData, speed: float) -> None:
     """Runs on a timer while playing. Advances at most one row per run."""
     state: PlaybackState = st.session_state.playback
-    if state.status is Status.PLAYING and playback.tick_due(st.session_state.last_tick, time.monotonic(), seconds_per_row):
+    if state.status is Status.PLAYING and playback.tick_due(st.session_state.last_tick, time.monotonic(), speed):
         state = playback.tick(state)
         _set(state)
         if state.status is Status.FINISHED:
@@ -138,13 +138,13 @@ left, right = st.columns([3, 2])
 with left:
     upload = st.file_uploader("Select a press data file (CSV)", type=["csv"])
 with right:
-    seconds_per_row = st.slider(
-        "Playback speed: seconds per row",
-        min_value=playback.MIN_SECONDS_PER_ROW,
-        max_value=playback.MAX_SECONDS_PER_ROW,
-        value=playback.DEFAULT_SECONDS_PER_ROW,
+    speed = st.slider(
+        "Playback speed (1.0 = 1 row per second)",
+        min_value=playback.MIN_SPEED,
+        max_value=playback.MAX_SPEED,
+        value=playback.DEFAULT_SPEED,
         step=0.25,
-        help="Rows always play one at a time, so none are skipped.",
+        help="Higher is faster, lower is slower. Rows always play one at a time, so none are skipped.",
     )
 
 sync_with_upload(upload)
@@ -174,6 +174,6 @@ if not loaded:
         st.info("Choose a CSV file to begin.")
 else:
     playing = state.status is Status.PLAYING
-    run_every = playback.clamp_seconds_per_row(seconds_per_row) / 2 if playing else None
+    run_every = playback.seconds_per_row(speed) / 2 if playing else None
     # Poll twice per row interval; tick_due() decides when a row actually advances.
-    st.fragment(run_every=run_every)(playback_view)(press, seconds_per_row)
+    st.fragment(run_every=run_every)(playback_view)(press, speed)
