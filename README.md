@@ -33,3 +33,17 @@ manual edit to `pyproject.toml`, run both commands below so `uv.lock` and
 uv lock
 uv pip compile pyproject.toml -o requirements.txt
 ```
+
+## Running the dashboard
+
+```powershell
+.venv\Scripts\activate
+streamlit run src/app.py
+```
+
+## Running the tests
+
+```powershell
+.venv\Scripts\activate
+python -m pytest test_code
+```
