@@ -1,15 +1,17 @@
+import base64
 import re
 
 import pytest
 
 from conftest import SAMPLE_CSV
-from data_loader import Limits, load_press_csv
+from data_loader import READING_COLUMNS, Limits, load_press_csv
 from visuals import (
     GREEN,
     RED,
     SCALES,
     THEMES,
     dial_svg,
+    icon_path,
     is_in_range,
     needle_angle,
     scale_fraction,
@@ -43,9 +45,9 @@ def test_every_reading_after_oil_pressure_has_its_own_theme():
     assert THEMES == {
         "Oil_Temperature": "thermometer",
         "Pump_Vibration": "zigzag",
-        "Cycle_Time": "clock",
+        "Cycle_Time": "tube",
         "Oil_Level": "tank",
-        "Filter_Pressure": "gauge_tube",
+        "Filter_Pressure": "tube",
     }
 
 
@@ -194,6 +196,21 @@ def test_each_theme_draws_its_own_decoration(columns):
     assert "<polyline" not in svg_for("Oil_Temperature")
     assert svg_for("Oil_Temperature").count("<circle") == 2  # bulb outline and bulb fill
     assert "<ellipse" in svg_for("Oil_Level")  # liquid surface in the tank
-    assert svg_for("Cycle_Time").count("<circle") == 1 and "M" in svg_for("Cycle_Time")  # clock face
-    assert " A16 16" in svg_for("Filter_Pressure")  # gauge icon arc
+    for name in ("Cycle_Time", "Filter_Pressure"):  # plain tubes: no bulb, zigzag or liquid
+        assert not any(tag in svg_for(name) for tag in ("<circle", "<polyline", "<ellipse"))
     assert len({svg_for(n) for n in THEMES}) == 5
+
+
+# ---- icons -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", READING_COLUMNS)
+def test_each_sensor_shows_the_icon_from_its_own_file(columns, name):
+    spec = columns[name]
+    if name == "Oil_Pressure":
+        svg = dial_svg(spec.limits.typical, spec)
+    else:
+        svg = thermometer_svg(spec.limits.typical, spec, SCALES[name], THEMES[name])
+    assert icon_path(name).name == f"{name.lower()}.png"
+    expected = base64.b64encode(icon_path(name).read_bytes()).decode("ascii")
+    assert re.findall(r'<image class="icon" href="data:image/png;base64,([^"]+)"', svg) == [expected]

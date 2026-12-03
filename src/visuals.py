@@ -1,19 +1,25 @@
 """Gauge and thermometer visuals for the press dashboard.
 
 No Streamlit code lives here. The scale and colour rules are small pure
-functions; the dial and the thermometers are inline SVG.
+functions; the dial and the thermometers are inline SVG. Each one carries its
+sensor's icon, read from ``assets/<sensor name in lower case>.png``.
 """
 
 from __future__ import annotations
 
+import base64
 import math
+from functools import lru_cache
 from html import escape
+from pathlib import Path
 
 from data_loader import ColumnSpec, Limits
 
 GREEN = "#2e9e5b"
 RED = "#d93636"
 GREY = "#8a8f98"
+
+ICON_DIR = Path(__file__).resolve().parent.parent / "assets"
 
 # Display scale (low, high) for each reading. Values beyond a scale end stop at
 # the end of the scale, but the exact number is still shown.
@@ -30,9 +36,9 @@ SCALES: dict[str, tuple[float, float]] = {
 THEMES: dict[str, str] = {
     "Oil_Temperature": "thermometer",  # classic thermometer with a bulb
     "Pump_Vibration": "zigzag",  # tube with zigzag tick marks
-    "Cycle_Time": "clock",  # tube with a clock icon
+    "Cycle_Time": "tube",  # plain tube
     "Oil_Level": "tank",  # tank with liquid fill
-    "Filter_Pressure": "gauge_tube",  # tube with a small gauge icon
+    "Filter_Pressure": "tube",  # plain tube
 }
 
 
@@ -56,6 +62,29 @@ def status_color(value: float, limits: Limits, decimals: int) -> str:
 def needle_angle(value: float, low: float, high: float) -> float:
     """Needle angle in degrees: 0 at the left end of the dial, 180 at the right end."""
     return 180.0 * scale_fraction(value, low, high)
+
+
+# ---- icons -----------------------------------------------------------------
+
+
+def icon_path(sensor: str) -> Path:
+    """The icon file of a sensor: ``Oil_Level`` is ``assets/oil_level.png``."""
+    return ICON_DIR / f"{sensor.lower()}.png"
+
+
+@lru_cache(maxsize=None)
+def _icon_uri(sensor: str) -> str:
+    """The icon as a data URI, so the SVG needs no file server."""
+    return "data:image/png;base64," + base64.b64encode(icon_path(sensor).read_bytes()).decode("ascii")
+
+
+def _icon(sensor: str, x: float, y: float, width: float, height: float) -> str:
+    """The sensor's icon on a white badge. The icons are dark on white, so this also reads on a dark theme."""
+    return (
+        f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="6" fill="#ffffff"/>'
+        f'<image class="icon" href="{_icon_uri(sensor)}" x="{x + 2}" y="{y + 2}" '
+        f'width="{width - 4}" height="{height - 4}" preserveAspectRatio="xMidYMid meet"/>'
+    )
 
 
 # ---- dial (inline SVG) -----------------------------------------------------
@@ -91,7 +120,7 @@ def dial_svg(value: float, spec: ColumnSpec, scale: tuple[float, float] = SCALES
     def angle(v: float) -> float:
         return needle_angle(v, low, high)
 
-    parts: list[str] = []
+    parts: list[str] = [_icon(spec.name, 16, 12, 108, 80)]  # top left corner, clear of the dial
     zones = [(low, limits.minimum, RED), (limits.minimum, limits.maximum, GREEN), (limits.maximum, high, RED)]
     for a, b, zone_color in zones:
         if angle(b) > angle(a):
@@ -147,21 +176,6 @@ def _y(fraction: float) -> float:
     return _BOTTOM - fraction * (_BOTTOM - _TOP)
 
 
-def _icon_clock(cx: float, cy: float) -> str:
-    return (
-        f'<circle cx="{cx}" cy="{cy}" r="15" fill="none" stroke="currentColor" stroke-width="3"/>'
-        f'<path d="M{cx} {cy - 9} V{cy} L{cx + 7} {cy + 4}" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>'
-    )
-
-
-def _icon_gauge(cx: float, cy: float) -> str:
-    return (
-        f'<path d="M{cx - 16} {cy + 9} A16 16 0 0 1 {cx + 16} {cy + 9}" fill="none" stroke="currentColor" stroke-width="3"/>'
-        f'<path d="M{cx} {cy + 9} L{cx + 8} {cy - 3}" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>'
-        f'<circle cx="{cx}" cy="{cy + 9}" r="3" fill="currentColor"/>'
-    )
-
-
 def _zigzag(x_mid: float) -> str:
     steps = 14
     points = []
@@ -203,10 +217,8 @@ def thermometer_svg(value: float, spec: ColumnSpec, scale: tuple[float, float], 
             parts.append(f'<rect x="{left + 5}" y="{y_fill}" width="18" height="{_BOTTOM + 6 - y_fill}" rx="8" fill="{color}"/>')
         if theme == "zigzag":
             parts.append(_zigzag(left - 18))
-        elif theme == "clock":
-            parts.append(_icon_clock(_CX, 46))
-        elif theme == "gauge_tube":
-            parts.append(_icon_gauge(_CX, 40))
+
+    parts.append(_icon(spec.name, _CX - 36, 27, 72, 38))  # between the name and the tube
 
     # Min / Typical / Max marks on the right of the tube.
     for name, limit in (("Min", limits.minimum), ("Typ", limits.typical), ("Max", limits.maximum)):
