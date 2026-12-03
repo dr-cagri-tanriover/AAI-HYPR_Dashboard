@@ -67,6 +67,21 @@ def test_no_file_shows_prompt_and_disables_playback():
     assert not match_texts(at)
 
 
+# ---- layout ----------------------------------------------------------------
+
+
+def test_separator_sits_between_the_dial_and_the_five_indicators(press, out_path):
+    at = make_app(press, row=5, status=Status.PAUSED).run()
+    assert not at.exception
+    kinds = []
+    for block in (m.value for m in at.markdown):
+        if block.startswith("<svg"):
+            kinds.append("dial" if 'aria-label="Oil_Pressure ' in block else "indicator")
+        elif block.startswith("<hr class='indicator-separator'>"):
+            kinds.append("separator")
+    assert kinds == ["dial", "separator"] + ["indicator"] * 5
+
+
 # ---- saving and the match percentage ----------------------------------------
 
 

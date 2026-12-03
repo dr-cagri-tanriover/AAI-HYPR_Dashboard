@@ -1,0 +1,5 @@
+# Streamlit reads this when the dashboard is run from the project root.
+[theme]
+base = "light"                        # dark text, also when the system is in dark mode
+backgroundColor = "#fff6bf"           # page background: pale yellow
+secondaryBackgroundColor = "#ffec8f"  # file picker and other input areas

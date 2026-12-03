@@ -23,6 +23,10 @@ html { font-size: 18px; }                       /* scales every rem-based Stream
 .stButton button { font-size: 1.2rem; padding: 0.4rem 1.5rem; }
 .match { font-size: 2.1rem; font-weight: 700; line-height: 1.2; }
 .match small { font-size: 1.1rem; font-weight: 400; opacity: 0.75; }
+/* Keep the progress bar blue: with a custom theme it would turn red, which reads as an alarm. */
+[data-testid="stProgressBarTrack"] > div { background-color: #1c83e1; }
+/* Line between the oil pressure dial and the five indicators; the bottom margin moves them lower. */
+hr.indicator-separator { border: none; border-top: 3px solid #8a8f98; margin: 0.4rem 0 1.4rem 0; }
 </style>
 """
 
@@ -123,6 +127,8 @@ def render_data(press: PressData, state: PlaybackState) -> None:
         visuals.dial_svg(float(row["Oil_Pressure"]), press.columns["Oil_Pressure"], visuals.SCALES["Oil_Pressure"]),
         unsafe_allow_html=True,  # st.html strips SVG, st.markdown keeps it
     )
+
+    st.markdown("<hr class='indicator-separator'>", unsafe_allow_html=True)
 
     # The other five readings: themed thermometers in a row under the dial.
     thermometer_names = [n for n in READING_COLUMNS if n != "Oil_Pressure"]
