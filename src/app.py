@@ -103,8 +103,8 @@ INDICATOR_ROWS = (
 
 
 def indicator_svg(name: str, value: float, spec: ColumnSpec) -> str:
-    """Oil pressure is a dial, every other reading a themed thermometer."""
-    if name == "Oil_Pressure":
+    """The oil readings are dials, the others themed thermometers."""
+    if name in visuals.DIAL_ACCENTS:
         return visuals.dial_svg(value, spec, visuals.SCALES[name])
     return visuals.thermometer_svg(value, spec, visuals.SCALES[name], visuals.THEMES[name])
 

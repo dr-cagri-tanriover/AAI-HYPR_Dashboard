@@ -1,4 +1,4 @@
-"""Gauge and thermometer visuals for the press dashboard.
+"""Dial and thermometer visuals for the press dashboard.
 
 No Streamlit code lives here. The scale and colour rules are small pure
 functions; the dial and the thermometers are inline SVG. Each one carries its
@@ -32,12 +32,18 @@ SCALES: dict[str, tuple[float, float]] = {
     "Filter_Pressure": (0.0, 3.0),
 }
 
-# Look of each thermometer.
+# Readings shown as dials, with the colour that tells each dial apart (rim and tinted face).
+# Red and green are kept for the in-range status, so these colours do not replace them.
+DIAL_ACCENTS: dict[str, str | None] = {
+    "Oil_Pressure": None,  # the original dial, without an accent
+    "Oil_Temperature": "#e65100",  # deep orange
+    "Oil_Level": "#424242",  # deep gray
+}
+
+# Readings shown as thermometers, and the look of each one.
 THEMES: dict[str, str] = {
-    "Oil_Temperature": "thermometer",  # classic thermometer with a bulb
     "Pump_Vibration": "zigzag",  # tube with zigzag tick marks
     "Cycle_Time": "tube",  # plain tube
-    "Oil_Level": "tank",  # tank with liquid fill
     "Filter_Pressure": "tube",  # plain tube
 }
 
@@ -90,8 +96,10 @@ def _icon(sensor: str, x: float, y: float, width: float, height: float) -> str:
 # ---- dial (inline SVG) -----------------------------------------------------
 
 _DIAL_W, _DIAL_H = 640, 400
+_DIAL_HEADROOM = 10  # extra space above, so a label at the very top of the dial is not cut off
 _DIAL_CX, _DIAL_CY = 320.0, 270.0
 _DIAL_R_OUT, _DIAL_R_IN = 230.0, 160.0
+_DIAL_RIM = 14.0  # width of the coloured rim outside the zones
 
 
 def _polar(radius: float, angle_deg: float) -> tuple[float, float]:
@@ -100,27 +108,35 @@ def _polar(radius: float, angle_deg: float) -> tuple[float, float]:
     return _DIAL_CX - radius * math.cos(rad), _DIAL_CY - radius * math.sin(rad)
 
 
-def _zone_path(start_deg: float, end_deg: float) -> str:
-    ox1, oy1 = _polar(_DIAL_R_OUT, start_deg)
-    ox2, oy2 = _polar(_DIAL_R_OUT, end_deg)
-    ix2, iy2 = _polar(_DIAL_R_IN, end_deg)
-    ix1, iy1 = _polar(_DIAL_R_IN, start_deg)
+def _zone_path(start_deg: float, end_deg: float, r_out: float = _DIAL_R_OUT, r_in: float = _DIAL_R_IN) -> str:
+    """A band of the dial between two angles and two radii."""
+    ox1, oy1 = _polar(r_out, start_deg)
+    ox2, oy2 = _polar(r_out, end_deg)
+    ix2, iy2 = _polar(r_in, end_deg)
+    ix1, iy1 = _polar(r_in, start_deg)
     return (
-        f"M{ox1:.1f} {oy1:.1f} A{_DIAL_R_OUT} {_DIAL_R_OUT} 0 0 1 {ox2:.1f} {oy2:.1f} "
-        f"L{ix2:.1f} {iy2:.1f} A{_DIAL_R_IN} {_DIAL_R_IN} 0 0 0 {ix1:.1f} {iy1:.1f} Z"
+        f"M{ox1:.1f} {oy1:.1f} A{r_out} {r_out} 0 0 1 {ox2:.1f} {oy2:.1f} "
+        f"L{ix2:.1f} {iy2:.1f} A{r_in} {r_in} 0 0 0 {ix1:.1f} {iy1:.1f} Z"
     )
 
 
-def dial_svg(value: float, spec: ColumnSpec, scale: tuple[float, float] = SCALES["Oil_Pressure"]) -> str:
+def dial_svg(value: float, spec: ColumnSpec, scale: tuple[float, float] | None = None) -> str:
     """Half-circle dial: red/green zones, a needle, Min/Typical/Max marked, exact value and unit."""
-    low, high = scale
+    low, high = scale or SCALES[spec.name]
     limits = spec.limits
     color = status_color(value, limits, spec.decimals)
 
     def angle(v: float) -> float:
         return needle_angle(v, low, high)
 
-    parts: list[str] = [_icon(spec.name, 16, 12, 108, 80)]  # top left corner, clear of the dial
+    # Icon in the top left corner, small enough to stay above a "Min" label at 45 degrees.
+    parts: list[str] = [_icon(spec.name, 8, -2, 92, 66)]
+    accent = DIAL_ACCENTS.get(spec.name)
+    if accent:
+        face = _zone_path(0, 180, r_out=_DIAL_R_IN, r_in=0.1)
+        rim = _zone_path(0, 180, r_out=_DIAL_R_OUT + _DIAL_RIM, r_in=_DIAL_R_OUT)
+        parts.append(f'<path class="face" d="{face}" fill="{accent}" fill-opacity="0.18"/>')
+        parts.append(f'<path class="rim" d="{rim}" fill="{accent}"/>')
     zones = [(low, limits.minimum, RED), (limits.minimum, limits.maximum, GREEN), (limits.maximum, high, RED)]
     for a, b, zone_color in zones:
         if angle(b) > angle(a):
@@ -158,7 +174,7 @@ def dial_svg(value: float, spec: ColumnSpec, scale: tuple[float, float] = SCALES
         f'{escape(spec.name.replace("_", " "))}</text>'
     )
     return (
-        f'<svg viewBox="0 0 {_DIAL_W} {_DIAL_H}" xmlns="http://www.w3.org/2000/svg" '
+        f'<svg viewBox="0 {-_DIAL_HEADROOM} {_DIAL_W} {_DIAL_H + _DIAL_HEADROOM}" xmlns="http://www.w3.org/2000/svg" '
         f'style="width:100%;height:320px" role="img" aria-label="{escape(spec.name)} {value_text} {escape(spec.unit)}">'
         + "".join(parts)
         + "</svg>"
@@ -195,28 +211,13 @@ def thermometer_svg(value: float, spec: ColumnSpec, scale: tuple[float, float], 
     unit = escape(spec.unit)
     value_text = f"{value:.{spec.decimals}f}"
 
-    parts: list[str] = []
-    if theme == "tank":
-        left, right = _CX - 40, _CX + 40
-        parts.append(f'<rect x="{left}" y="{_TOP - 6}" width="80" height="{_BOTTOM - _TOP + 12}" rx="8" fill="{GREY}" fill-opacity="0.15" stroke="{GREY}" stroke-width="4"/>')
-        parts.append(f'<rect x="{left + 3}" y="{y_fill}" width="74" height="{_BOTTOM + 3 - y_fill}" rx="5" fill="{color}" fill-opacity="0.85"/>')
-        parts.append(f'<ellipse cx="{_CX}" cy="{y_fill}" rx="37" ry="5" fill="{color}"/>')  # liquid surface
-        for k in (1, 2, 3):  # glass tick marks
-            yy = _y(k / 4)
-            parts.append(f'<line x1="{left + 3}" y1="{yy}" x2="{left + 14}" y2="{yy}" stroke="{GREY}" stroke-width="2"/>')
-    else:
-        left, right = _CX - 14, _CX + 14
-        if theme == "thermometer":
-            bulb_y = _BOTTOM + 24
-            parts.append(f'<rect x="{left}" y="{_TOP - 6}" width="28" height="{bulb_y - _TOP + 6}" rx="14" fill="{GREY}" fill-opacity="0.15" stroke="{GREY}" stroke-width="4"/>')
-            parts.append(f'<circle cx="{_CX}" cy="{bulb_y}" r="30" fill="{GREY}" fill-opacity="0.15" stroke="{GREY}" stroke-width="4"/>')
-            parts.append(f'<rect x="{left + 6}" y="{y_fill}" width="16" height="{bulb_y - y_fill}" rx="6" fill="{color}"/>')
-            parts.append(f'<circle cx="{_CX}" cy="{bulb_y}" r="24" fill="{color}"/>')
-        else:
-            parts.append(f'<rect x="{left}" y="{_TOP - 6}" width="28" height="{_BOTTOM - _TOP + 12}" rx="14" fill="{GREY}" fill-opacity="0.15" stroke="{GREY}" stroke-width="4"/>')
-            parts.append(f'<rect x="{left + 5}" y="{y_fill}" width="18" height="{_BOTTOM + 6 - y_fill}" rx="8" fill="{color}"/>')
-        if theme == "zigzag":
-            parts.append(_zigzag(left - 18))
+    left, right = _CX - 14, _CX + 14
+    parts: list[str] = [
+        f'<rect x="{left}" y="{_TOP - 6}" width="28" height="{_BOTTOM - _TOP + 12}" rx="14" fill="{GREY}" fill-opacity="0.15" stroke="{GREY}" stroke-width="4"/>',
+        f'<rect x="{left + 5}" y="{y_fill}" width="18" height="{_BOTTOM + 6 - y_fill}" rx="8" fill="{color}"/>',
+    ]
+    if theme == "zigzag":
+        parts.append(_zigzag(left - 18))
 
     parts.append(_icon(spec.name, _CX - 36, 27, 72, 38))  # between the name and the tube
 

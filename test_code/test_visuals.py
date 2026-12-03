@@ -6,6 +6,7 @@ import pytest
 from conftest import SAMPLE_CSV
 from data_loader import READING_COLUMNS, Limits, load_press_csv
 from visuals import (
+    DIAL_ACCENTS,
     GREEN,
     RED,
     SCALES,
@@ -41,14 +42,10 @@ def test_scales_are_the_agreed_ranges():
     }
 
 
-def test_every_reading_after_oil_pressure_has_its_own_theme():
-    assert THEMES == {
-        "Oil_Temperature": "thermometer",
-        "Pump_Vibration": "zigzag",
-        "Cycle_Time": "tube",
-        "Oil_Level": "tank",
-        "Filter_Pressure": "tube",
-    }
+def test_every_reading_is_either_a_dial_or_a_thermometer():
+    assert DIAL_ACCENTS == {"Oil_Pressure": None, "Oil_Temperature": "#e65100", "Oil_Level": "#424242"}
+    assert THEMES == {"Pump_Vibration": "zigzag", "Cycle_Time": "tube", "Filter_Pressure": "tube"}
+    assert sorted([*DIAL_ACCENTS, *THEMES]) == sorted(READING_COLUMNS)
 
 
 @pytest.mark.parametrize(
@@ -149,6 +146,27 @@ def test_dial_has_red_green_red_zones(columns):
     assert zones == [RED, GREEN, RED]
 
 
+@pytest.mark.parametrize("name", ["Oil_Temperature", "Oil_Level"])
+def test_accented_dial_has_its_own_colour_and_keeps_the_status_colours(columns, name):
+    spec, (low, high) = columns[name], SCALES[name]
+    accent = DIAL_ACCENTS[name]
+    svg = dial_svg(spec.limits.typical, spec)
+    for text in (f">{low:g}<", f">Min {spec.limits.minimum:g}<", f">Typ {spec.limits.typical:g}<",
+                 f">Max {spec.limits.maximum:g}<", f">{high:g}<"):
+        assert text in svg
+    assert re.search(rf'class="rim"[^>]*fill="{accent}"', svg)
+    assert re.search(rf'class="face"[^>]*fill="{accent}"', svg)
+    assert re.findall(r'<path d="M[^"]*" fill="(#[0-9a-f]{6})" fill-opacity="0.30"/>', svg) == [RED, GREEN, RED]
+    assert re.search(rf'class="needle"[^>]*fill="{GREEN}"', svg)
+    assert re.search(rf'class="needle"[^>]*fill="{RED}"', dial_svg(high, spec))
+    assert needle_rotation(dial_svg((low + high) / 2, spec)) == pytest.approx(0, abs=0.01)
+
+
+def test_oil_pressure_dial_has_no_accent(columns):
+    svg = dial_svg(160.0, columns["Oil_Pressure"])
+    assert 'class="rim"' not in svg and 'class="face"' not in svg
+
+
 # ---- thermometers ----------------------------------------------------------
 
 
@@ -164,12 +182,12 @@ def test_thermometer_shows_exact_value_unit_and_limits(columns, name):
 
 
 def test_thermometer_colour_follows_the_range_rule_including_boundaries(columns):
-    spec = columns["Oil_Temperature"]  # limits 40 / 48 / 55
-    scale, theme = SCALES["Oil_Temperature"], THEMES["Oil_Temperature"]
-    for value in (40.0, 48.0, 55.0):
+    spec = columns["Cycle_Time"]  # limits 28 / 30 / 32
+    scale, theme = SCALES["Cycle_Time"], THEMES["Cycle_Time"]
+    for value in (28.0, 30.0, 32.0):
         svg = thermometer_svg(value, spec, scale, theme)
         assert GREEN in svg and RED not in svg
-    for value in (39.9, 55.1):
+    for value in (27.9, 32.1):
         svg = thermometer_svg(value, spec, scale, theme)
         assert RED in svg and GREEN not in svg
 
@@ -187,18 +205,14 @@ def test_thermometer_fill_stops_at_scale_end_but_number_is_exact(columns):
     assert under.replace("-0.50", "0.00") == zero
 
 
-def test_each_theme_draws_its_own_decoration(columns):
+def test_only_the_vibration_thermometer_has_zigzag_ticks(columns):
     def svg_for(name):
         spec = columns[name]
         return thermometer_svg(spec.limits.typical, spec, SCALES[name], THEMES[name])
 
-    assert "<polyline" in svg_for("Pump_Vibration")  # zigzag ticks
-    assert "<polyline" not in svg_for("Oil_Temperature")
-    assert svg_for("Oil_Temperature").count("<circle") == 2  # bulb outline and bulb fill
-    assert "<ellipse" in svg_for("Oil_Level")  # liquid surface in the tank
-    for name in ("Cycle_Time", "Filter_Pressure"):  # plain tubes: no bulb, zigzag or liquid
-        assert not any(tag in svg_for(name) for tag in ("<circle", "<polyline", "<ellipse"))
-    assert len({svg_for(n) for n in THEMES}) == 5
+    assert "<polyline" in svg_for("Pump_Vibration")
+    for name in ("Cycle_Time", "Filter_Pressure"):
+        assert "<polyline" not in svg_for(name)
 
 
 # ---- icons -----------------------------------------------------------------
@@ -207,7 +221,7 @@ def test_each_theme_draws_its_own_decoration(columns):
 @pytest.mark.parametrize("name", READING_COLUMNS)
 def test_each_sensor_shows_the_icon_from_its_own_file(columns, name):
     spec = columns[name]
-    if name == "Oil_Pressure":
+    if name in DIAL_ACCENTS:
         svg = dial_svg(spec.limits.typical, spec)
     else:
         svg = thermometer_svg(spec.limits.typical, spec, SCALES[name], THEMES[name])
