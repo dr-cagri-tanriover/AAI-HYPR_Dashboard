@@ -12,7 +12,7 @@ import streamlit as st
 import playback
 import recorder
 import visuals
-from data_loader import READING_COLUMNS, TIME_COLUMN, ColumnSpec, PressData, ValidationError, load_press_csv
+from data_loader import TIME_COLUMN, ColumnSpec, PressData, ValidationError, load_press_csv
 from playback import PlaybackState, Status
 
 LARGE_FONT_CSS = """
@@ -25,7 +25,7 @@ html { font-size: 18px; }                       /* scales every rem-based Stream
 .match small { font-size: 1.1rem; font-weight: 400; opacity: 0.75; }
 /* Keep the progress bar blue: with a custom theme it would turn red, which reads as an alarm. */
 [data-testid="stProgressBarTrack"] > div { background-color: #1c83e1; }
-/* Line between the oil pressure dial and the five indicators; the bottom margin moves them lower. */
+/* Line between the two rows of indicators; the bottom margin gives the second row some clearance. */
 hr.indicator-separator { border: none; border-top: 3px solid #8a8f98; margin: 0.4rem 0 1.4rem 0; }
 </style>
 """
@@ -95,6 +95,19 @@ def record_displayed(press: PressData, state: PlaybackState, displayed: dict[str
 
 # ---- display ---------------------------------------------------------------
 
+# Which readings sit on which row, left to right.
+INDICATOR_ROWS = (
+    ("Oil_Pressure", "Oil_Temperature", "Oil_Level"),
+    ("Pump_Vibration", "Cycle_Time", "Filter_Pressure"),
+)
+
+
+def indicator_svg(name: str, value: float, spec: ColumnSpec) -> str:
+    """Oil pressure is a dial, every other reading a themed thermometer."""
+    if name == "Oil_Pressure":
+        return visuals.dial_svg(value, spec, visuals.SCALES[name])
+    return visuals.thermometer_svg(value, spec, visuals.SCALES[name], visuals.THEMES[name])
+
 
 def render_data(press: PressData, state: PlaybackState) -> None:
     """Progress, dial and thermometers for the current row."""
@@ -122,19 +135,15 @@ def render_data(press: PressData, state: PlaybackState) -> None:
         )
     st.progress(state.progress)
 
-    # Oil pressure: a large dial on its own.
-    st.markdown(
-        visuals.dial_svg(float(row["Oil_Pressure"]), press.columns["Oil_Pressure"], visuals.SCALES["Oil_Pressure"]),
-        unsafe_allow_html=True,  # st.html strips SVG, st.markdown keeps it
-    )
-
-    st.markdown("<hr class='indicator-separator'>", unsafe_allow_html=True)
-
-    # The other five readings: themed thermometers in a row under the dial.
-    thermometer_names = [n for n in READING_COLUMNS if n != "Oil_Pressure"]
-    for column, name in zip(st.columns(len(thermometer_names)), thermometer_names):
-        svg = visuals.thermometer_svg(float(row[name]), press.columns[name], visuals.SCALES[name], visuals.THEMES[name])
-        column.markdown(svg, unsafe_allow_html=True)
+    # Two rows of three equal columns, with a separator line between them.
+    for number, names in enumerate(INDICATOR_ROWS):
+        if number:
+            st.markdown("<hr class='indicator-separator'>", unsafe_allow_html=True)
+        for column, name in zip(st.columns(len(names)), names):
+            column.markdown(
+                indicator_svg(name, float(row[name]), press.columns[name]),
+                unsafe_allow_html=True,  # st.html strips SVG, st.markdown keeps it
+            )
 
 
 def playback_view(press: PressData, speed: float) -> None:

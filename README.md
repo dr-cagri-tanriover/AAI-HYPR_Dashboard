@@ -36,8 +36,11 @@ uv pip compile pyproject.toml -o requirements.txt
 
 ## What the dashboard shows
 
-- **Oil pressure** on a large dial (scale 100 to 200) with the needle, exact value, and Min, Typical and Max marked.
-- **The other five readings** on themed thermometers under the dial, below a separator line (oil temperature, pump vibration, cycle time, oil level, filter pressure).
+- Two rows of three indicators with a separator line between them:
+  - first row: oil pressure, oil temperature, oil level
+  - second row: pump vibration, cycle time, filter pressure
+- **Oil pressure** is a large dial (scale 100 to 200) with the needle, exact value, and Min, Typical and Max marked.
+- **The other five readings** are themed thermometers.
 - A pale yellow page background, set in `.streamlit/config.toml` (read when the dashboard is run from the project root).
 - Each sensor shows its icon from `assets/`, named after the sensor in lower case (for example `assets/oil_level.png`). Replace a file to change that icon, then restart the dashboard.
 - Values between Min and Max (inclusive) are green, anything outside is red. If a value is beyond the end of a scale, the needle or fill stops at the end of the scale and the exact number is still shown.

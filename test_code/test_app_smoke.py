@@ -70,16 +70,21 @@ def test_no_file_shows_prompt_and_disables_playback():
 # ---- layout ----------------------------------------------------------------
 
 
-def test_separator_sits_between_the_dial_and_the_five_indicators(press, out_path):
+def test_indicators_are_in_two_rows_of_three_with_a_separator_between(press, out_path):
     at = make_app(press, row=5, status=Status.PAUSED).run()
     assert not at.exception
     kinds = []
     for block in (m.value for m in at.markdown):
         if block.startswith("<svg"):
-            kinds.append("dial" if 'aria-label="Oil_Pressure ' in block else "indicator")
+            kinds.append(block.partition('aria-label="')[2].split(" ")[0])
         elif block.startswith("<hr class='indicator-separator'>"):
             kinds.append("separator")
-    assert kinds == ["dial", "separator"] + ["indicator"] * 5
+    assert kinds == [
+        "Oil_Pressure", "Oil_Temperature", "Oil_Level",
+        "separator",
+        "Pump_Vibration", "Cycle_Time", "Filter_Pressure",
+    ]
+    assert [len(c.children) for c in at.columns if any("<svg" in m.value for m in c.markdown)] == [1] * 6
 
 
 # ---- saving and the match percentage ----------------------------------------
