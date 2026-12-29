@@ -6,6 +6,8 @@ import pytest
 from conftest import SAMPLE_CSV
 from data_loader import READING_COLUMNS, Limits, load_press_csv
 from visuals import (
+    ABOVE_MAX,
+    BELOW_MIN,
     DIAL_ACCENTS,
     GREEN,
     RED,
@@ -15,6 +17,7 @@ from visuals import (
     icon_path,
     is_in_range,
     needle_angle,
+    range_tag,
     scale_fraction,
     status_color,
     thermometer_svg,
@@ -213,6 +216,60 @@ def test_only_the_vibration_thermometer_has_zigzag_ticks(columns):
     assert "<polyline" in svg_for("Pump_Vibration")
     for name in ("Cycle_Time", "Filter_Pressure"):
         assert "<polyline" not in svg_for(name)
+
+
+# ---- range tags ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value, tag",
+    [
+        (139.9, BELOW_MIN),
+        (100.0, BELOW_MIN),
+        (180.1, ABOVE_MAX),
+        (250.0, ABOVE_MAX),  # beyond the scale
+        (140.0, None),  # equal to Min is in range
+        (180.0, None),  # equal to Max is in range
+        (160.0, None),
+    ],
+)
+def test_range_tag_matches_the_range_rule(value, tag):
+    assert range_tag(value, LIMITS, decimals=1) == tag
+    assert (tag is None) is is_in_range(value, LIMITS, decimals=1)
+
+
+def test_range_tag_rounds_to_the_data_decimals():
+    vib = Limits(1.0, 1.8, 2.8)
+    assert range_tag(2.8000000000000003, vib, 2) is None
+    assert range_tag(0.9999999999999999, vib, 2) is None
+    assert range_tag(2.81, vib, 2) == ABOVE_MAX and range_tag(0.99, vib, 2) == BELOW_MIN
+
+
+def svg_for(columns, name, value):
+    spec = columns[name]
+    if name in DIAL_ACCENTS:
+        return dial_svg(value, spec, SCALES[name])
+    return thermometer_svg(value, spec, SCALES[name], THEMES[name])
+
+
+@pytest.mark.parametrize("name", READING_COLUMNS)
+def test_every_meter_shows_the_tag_only_when_out_of_range(columns, name):
+    limits = columns[name].limits
+    inside = svg_for(columns, name, limits.typical)
+    assert 'class="range-tag"' not in inside and ABOVE_MAX not in inside and BELOW_MIN not in inside
+    for limit in (limits.minimum, limits.maximum):  # the boundaries are in range
+        assert 'class="range-tag"' not in svg_for(columns, name, limit)
+
+    above = svg_for(columns, name, limits.maximum + 10 ** -columns[name].decimals)
+    assert above.count('class="range-tag"') == 1 and f">{ABOVE_MAX}<" in above and BELOW_MIN not in above
+    assert f"above max" in above  # also in the accessible label
+    below = svg_for(columns, name, limits.minimum - 10 ** -columns[name].decimals)
+    assert below.count('class="range-tag"') == 1 and f">{BELOW_MIN}<" in below and ABOVE_MAX not in below
+
+
+def test_tag_shows_even_when_the_value_is_past_the_scale_end(columns):
+    assert f">{ABOVE_MAX}<" in svg_for(columns, "Oil_Pressure", 231.7)
+    assert f">{BELOW_MIN}<" in svg_for(columns, "Filter_Pressure", -0.4)
 
 
 # ---- icons -----------------------------------------------------------------

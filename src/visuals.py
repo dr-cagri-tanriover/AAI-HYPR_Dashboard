@@ -19,6 +19,9 @@ GREEN = "#2e9e5b"
 RED = "#d93636"
 GREY = "#8a8f98"
 
+ABOVE_MAX = "ABOVE MAX"
+BELOW_MIN = "BELOW MIN"
+
 ICON_DIR = Path(__file__).resolve().parent.parent / "assets"
 
 # Display scale (low, high) for each reading. Values beyond a scale end stop at
@@ -65,6 +68,16 @@ def status_color(value: float, limits: Limits, decimals: int) -> str:
     return GREEN if is_in_range(value, limits, decimals) else RED
 
 
+def range_tag(value: float, limits: Limits, decimals: int) -> str | None:
+    """"ABOVE MAX" or "BELOW MIN" for a reading outside its limits, else None. Uses the same rounding as the colour."""
+    rounded = round(value, decimals)
+    if rounded > limits.maximum:
+        return ABOVE_MAX
+    if rounded < limits.minimum:
+        return BELOW_MIN
+    return None
+
+
 def needle_angle(value: float, low: float, high: float) -> float:
     """Needle angle in degrees: 0 at the left end of the dial, 180 at the right end."""
     return 180.0 * scale_fraction(value, low, high)
@@ -90,6 +103,20 @@ def _icon(sensor: str, x: float, y: float, width: float, height: float) -> str:
         f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="6" fill="#ffffff"/>'
         f'<image class="icon" href="{_icon_uri(sensor)}" x="{x + 2}" y="{y + 2}" '
         f'width="{width - 4}" height="{height - 4}" preserveAspectRatio="xMidYMid meet"/>'
+    )
+
+
+def _aria_tag(tag: str | None) -> str:
+    return f", {tag.lower()}" if tag else ""
+
+
+def _tag(text: str, x: float, y: float, width: float, height: float, font_size: float) -> str:
+    """A red pill with white bold text; ``x`` and ``y`` are its top left corner."""
+    return (
+        f'<g class="range-tag">'
+        f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="{height / 2}" fill="{RED}"/>'
+        f'<text x="{x + width / 2}" y="{y + height / 2 + font_size * 0.35:.1f}" font-size="{font_size}" font-weight="700" '
+        f'fill="#ffffff" text-anchor="middle">{text}</text></g>'
     )
 
 
@@ -173,9 +200,14 @@ def dial_svg(value: float, spec: ColumnSpec, scale: tuple[float, float] | None =
         f'<text x="{_DIAL_CX}" y="{_DIAL_CY + 122}" font-size="30" font-weight="700" fill="currentColor" text-anchor="middle">'
         f'{escape(spec.name.replace("_", " "))}</text>'
     )
+    tag = range_tag(value, limits, spec.decimals)
+    if tag == BELOW_MIN:  # bottom corner on the side of the scale the reading fell off
+        parts.append(_tag(tag, 4, 364, 166, 36, 24))
+    elif tag == ABOVE_MAX:
+        parts.append(_tag(tag, _DIAL_W - 170, 364, 166, 36, 24))
     return (
         f'<svg viewBox="0 {-_DIAL_HEADROOM} {_DIAL_W} {_DIAL_H + _DIAL_HEADROOM}" xmlns="http://www.w3.org/2000/svg" '
-        f'style="width:100%;height:320px" role="img" aria-label="{escape(spec.name)} {value_text} {escape(spec.unit)}">'
+        f'style="width:100%;height:320px" role="img" aria-label="{escape(spec.name)} {value_text} {escape(spec.unit)}{_aria_tag(tag)}">'
         + "".join(parts)
         + "</svg>"
     )
@@ -233,9 +265,12 @@ def thermometer_svg(value: float, spec: ColumnSpec, scale: tuple[float, float], 
     parts.append(f'<text x="{_VIEW_W / 2}" y="300" font-size="30" font-weight="700" fill="{color}" text-anchor="middle">{value_text} <tspan font-size="19" font-weight="400">{unit}</tspan></text>')
     parts.append(f'<text x="{_VIEW_W / 2}" y="22" font-size="21" font-weight="700" fill="currentColor" text-anchor="middle">{escape(spec.name.replace("_", " "))}</text>')
 
+    tag = range_tag(value, limits, spec.decimals)
+    if tag:  # between the bottom of the tube and the value
+        parts.append(_tag(tag, _VIEW_W / 2 - 75, 238, 150, 30, 21))
     return (
         f'<svg viewBox="0 0 {_VIEW_W} {_VIEW_H}" xmlns="http://www.w3.org/2000/svg" '
-        f'style="width:100%;height:310px" role="img" aria-label="{escape(spec.name)} {value_text} {unit}">'
+        f'style="width:100%;height:310px" role="img" aria-label="{escape(spec.name)} {value_text} {unit}{_aria_tag(tag)}">'
         + "".join(parts)
         + "</svg>"
     )

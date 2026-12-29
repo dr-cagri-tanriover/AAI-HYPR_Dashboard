@@ -87,6 +87,28 @@ def test_indicators_are_in_two_rows_of_three_with_a_separator_between(press, out
     assert [len(c.children) for c in at.columns if any("<svg" in m.value for m in c.markdown)] == [1] * 6
 
 
+def test_range_tags_appear_next_to_exactly_the_meters_that_are_out_of_range(press, out_path):
+    from visuals import ABOVE_MAX, BELOW_MIN, range_tag
+
+    seen = set()
+    for number in range(1, press.n_rows + 1):
+        row = press.frame.iloc[number - 1]
+        expected = {
+            name: range_tag(float(row[name]), spec.limits, spec.decimals)
+            for name, spec in press.columns.items()
+            if name != "Sample_Time"
+        }
+        at = make_app(press, row=number, status=Status.PAUSED).run()
+        assert not at.exception
+        shown = {}
+        for block in (m.value for m in at.markdown if m.value.startswith("<svg")):
+            name = block.partition('aria-label="')[2].split(" ")[0]
+            shown[name] = ABOVE_MAX if f">{ABOVE_MAX}<" in block else BELOW_MIN if f">{BELOW_MIN}<" in block else None
+        assert shown == expected
+        seen.update(t for t in expected.values() if t)
+    assert seen == {ABOVE_MAX, BELOW_MIN}  # the sample file exercises both tags
+
+
 # ---- saving and the match percentage ----------------------------------------
 
 
