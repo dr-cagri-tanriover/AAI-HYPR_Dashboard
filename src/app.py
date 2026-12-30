@@ -27,10 +27,12 @@ html { font-size: 18px; }                       /* scales every rem-based Stream
 [data-testid="stProgressBarTrack"] > div { background-color: #1c83e1; }
 /* Line between the two rows of indicators; the bottom margin gives the second row some clearance. */
 hr.indicator-separator { border: none; border-top: 3px solid #8a8f98; margin: 0.4rem 0 1.4rem 0; }
-/* Heavier line between all the meters and the trend charts. */
-hr.section-separator { border: none; border-top: 5px solid #8a8f98; margin: 1.2rem 0 0.6rem 0; }
 </style>
 """
+
+
+VIEW_METERS = "meters"
+VIEW_TRENDS = "trends"
 
 
 # ---- helpers ---------------------------------------------------------------
@@ -62,6 +64,20 @@ def on_pause() -> None:
     _set(playback.pause(st.session_state.playback))  # keeps the recording
 
 
+def on_toggle_pause() -> None:
+    """The Trends page's single button: pauses while playing, resumes while paused."""
+    state = st.session_state.playback
+    _set(playback.pause(state) if state.status is Status.PLAYING else playback.start(state))
+
+
+def show_trends() -> None:
+    st.session_state.view = VIEW_TRENDS  # playback keeps running; only the page changes
+
+
+def show_meters() -> None:
+    st.session_state.view = VIEW_METERS
+
+
 def on_restart() -> None:
     reset_run()  # partial output is thrown away, the percentage is hidden
     _set(playback.restart(st.session_state.playback))
@@ -76,6 +92,7 @@ def sync_with_upload(upload) -> None:
     st.session_state.press = None
     st.session_state.error = None
     st.session_state.playback = None
+    st.session_state.view = VIEW_METERS  # a new file always opens on the meters
     if upload is not None:
         try:
             press = load_press_csv(upload)
@@ -122,8 +139,20 @@ def render_trends(press: PressData, state: PlaybackState) -> None:
             column.markdown(svg, unsafe_allow_html=True)
 
 
+def render_meters(press: PressData, row) -> None:
+    """Two rows of three equal columns (dials, then thermometers) with a separator line between them."""
+    for number, names in enumerate(INDICATOR_ROWS):
+        if number:
+            st.markdown("<hr class='indicator-separator'>", unsafe_allow_html=True)
+        for column, name in zip(st.columns(len(names)), names):
+            column.markdown(
+                indicator_svg(name, float(row[name]), press.columns[name]),
+                unsafe_allow_html=True,  # st.html strips SVG, st.markdown keeps it
+            )
+
+
 def render_data(press: PressData, state: PlaybackState) -> None:
-    """Progress, dial and thermometers for the current row, then the trend charts."""
+    """Progress, then either the meters or the trend charts for the current row."""
     if state.row == 0:
         st.info("Press Start to begin playback.")
         return
@@ -131,8 +160,9 @@ def render_data(press: PressData, state: PlaybackState) -> None:
     row = press.frame.iloc[state.row - 1]
     displayed = {name: fmt(row[name], spec) for name, spec in press.columns.items()}
     time_spec = press.columns[TIME_COLUMN]
-    # Record what this run of the script displays; after the last row this also saves the
-    # file and works out the match, so the percentage can be shown in the same draw.
+    # Record what this run of the script displays, whichever page is showing, so the recording
+    # (and the match percentage after the last row) never depends on the page. After the last row
+    # this also saves the file and works out the match, so the percentage can be shown in the same draw.
     record_displayed(press, state, displayed)
 
     left, right = st.columns([3, 2])
@@ -148,20 +178,11 @@ def render_data(press: PressData, state: PlaybackState) -> None:
         )
     st.progress(state.progress)
 
-    # Two rows of three equal columns, with a separator line between them.
-    for number, names in enumerate(INDICATOR_ROWS):
-        if number:
-            st.markdown("<hr class='indicator-separator'>", unsafe_allow_html=True)
-        for column, name in zip(st.columns(len(names)), names):
-            column.markdown(
-                indicator_svg(name, float(row[name]), press.columns[name]),
-                unsafe_allow_html=True,  # st.html strips SVG, st.markdown keeps it
-            )
-
-    # A heavier line, then the history of every reading so far.
-    st.markdown("<hr class='section-separator'>", unsafe_allow_html=True)
-    st.markdown("#### Reading trends")
-    render_trends(press, state)
+    if st.session_state.view == VIEW_TRENDS:
+        st.markdown("#### Reading trends")
+        render_trends(press, state)
+    else:
+        render_meters(press, row)
 
 
 def playback_view(press: PressData, speed: float) -> None:
@@ -181,6 +202,7 @@ st.set_page_config(page_title="HYPR Press Dashboard", layout="wide")
 st.markdown(LARGE_FONT_CSS, unsafe_allow_html=True)
 for key in ("press", "error", "playback", "recorder", "match"):
     st.session_state.setdefault(key, None)
+st.session_state.setdefault("view", VIEW_METERS)
 st.session_state.setdefault("last_tick", 0.0)
 
 title, left, right = st.columns([3, 4, 3])
@@ -208,7 +230,8 @@ if st.session_state.error:
 # Controls (disabled until a valid file is loaded)
 loaded = state is not None
 status = state.status if loaded else None
-b_start, b_pause, b_restart, _ = st.columns([1, 1, 1, 5])
+on_trends_page = st.session_state.view == VIEW_TRENDS and loaded and state.row > 0
+b_start, b_pause, b_restart, b_trends, _ = st.columns([1, 1, 1, 1, 4])
 b_start.button("Start", on_click=on_start, disabled=status not in (Status.IDLE, Status.PAUSED), width="stretch")
 b_pause.button("Pause", on_click=on_pause, disabled=status is not Status.PLAYING, width="stretch")
 b_restart.button(
@@ -217,6 +240,27 @@ b_restart.button(
     disabled=status in (None, Status.IDLE),
     width="stretch",
 )
+# The Trends tab appears once a file is loaded and works once the meters are on screen (after Start).
+b_trends.button(
+    "Trends",
+    on_click=show_trends,
+    disabled=not loaded or state.row == 0 or on_trends_page,
+    type="primary" if on_trends_page else "secondary",
+    width="stretch",
+)
+
+# Buttons of the Trends page. They sit outside the playback fragment so a click redraws the whole
+# page, which keeps them and the controls above in step.
+if on_trends_page:
+    b_back, b_toggle, _ = st.columns([2, 1, 5])
+    b_back.button("View Meter Displays", on_click=show_meters, width="stretch")
+    b_toggle.button(
+        "Resume" if status is Status.PAUSED else "Pause",
+        on_click=on_toggle_pause,
+        disabled=status not in (Status.PLAYING, Status.PAUSED),
+        width="stretch",
+        key="trends_pause_resume",
+    )
 
 if not loaded:
     if not st.session_state.error:
