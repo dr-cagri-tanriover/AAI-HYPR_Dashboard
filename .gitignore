@@ -44,3 +44,4 @@ Thumbs.db
 
 # Generated output of the dashboard (the temp folder itself is kept via .gitkeep)
 temp/*.csv
+temp/AAI-HYPR_demo_versions_*.pdf
