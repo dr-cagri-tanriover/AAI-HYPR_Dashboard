@@ -20,7 +20,11 @@ from visuals import (
     range_tag,
     scale_fraction,
     status_color,
+    nice_ticks,
     thermometer_svg,
+    trend_svg,
+    trend_x_range,
+    trend_y_range,
 )
 
 LIMITS = Limits(140.0, 160.0, 180.0)
@@ -285,3 +289,69 @@ def test_each_sensor_shows_the_icon_from_its_own_file(columns, name):
     assert icon_path(name).name == f"{name.lower()}.png"
     expected = base64.b64encode(icon_path(name).read_bytes()).decode("ascii")
     assert re.findall(r'<image class="icon" href="data:image/png;base64,([^"]+)"', svg) == [expected]
+
+
+# ---- trend charts -----------------------------------------------------------
+
+
+def trend_for(columns, frame, name, rows):
+    shown = frame.iloc[:rows]
+    return trend_svg(shown["Sample_Time"].tolist(), shown[name].tolist(), columns[name], columns["Sample_Time"])
+
+
+@pytest.fixture(scope="module")
+def press():
+    return load_press_csv(SAMPLE_CSV)
+
+
+def test_nice_ticks_are_round_numbers_inside_the_range():
+    assert nice_ticks(0, 360) == [0, 100, 200, 300]
+    assert nice_ticks(100, 200) == [100, 120, 140, 160, 180, 200]
+    assert nice_ticks(0, 3) == [0, 1, 2, 3]
+    assert nice_ticks(5, 5) == [5]
+
+
+def test_y_range_is_the_scale_unless_data_or_limits_fall_outside_it():
+    assert trend_y_range([150.0, 170.0], LIMITS, (100.0, 200.0)) == (100.0, 200.0)
+    low, high = trend_y_range([95.0, 230.0], LIMITS, (100.0, 200.0))
+    assert low < 95.0 and high > 230.0
+
+
+def test_x_range_holds_only_the_times_given_with_a_little_room():
+    low, high = trend_x_range([0.0, 10.0, 20.0])
+    assert low < 0.0 and 20.0 < high < 25.0
+    low, high = trend_x_range([0.0])
+    assert low < 0.0 < high  # a single sample still gets a drawable range
+
+
+@pytest.mark.parametrize("name", READING_COLUMNS)
+def test_trend_has_a_marker_per_row_and_three_labelled_reference_lines(press, name):
+    spec = press.columns[name]
+    for rows in (1, 2, 17, press.n_rows):
+        svg = trend_for(press.columns, press.frame, name, rows)
+        assert svg.count('class="marker"') == rows
+        assert svg.count('class="data-line"') == (1 if rows > 1 else 0)
+        for label, value in (("Max", spec.limits.maximum), ("Typical", spec.limits.typical), ("Min", spec.limits.minimum)):
+            assert f'data-ref="{label}"' in svg and f">{label} {value:g}<" in svg
+    assert "Sample Time (min)" in svg and f"({spec.unit})" in svg
+
+
+@pytest.mark.parametrize("name", READING_COLUMNS)
+def test_trend_markers_are_green_in_range_and_red_outside_it(press, name):
+    spec = press.columns[name]
+    svg = trend_for(press.columns, press.frame, name, press.n_rows)
+    expected = [status_color(v, spec.limits, spec.decimals) for v in press.frame[name]]
+    assert re.findall(r'class="marker" cx="[\d.]+" cy="[\d.]+" r="[\d.]+" fill="(#\w+)"', svg) == expected
+    assert {GREEN, RED} >= set(expected)
+
+
+def test_trend_reference_lines_sit_at_their_own_heights(press):
+    svg = trend_for(press.columns, press.frame, "Oil_Pressure", 10)
+    ys = {m[0]: float(m[1]) for m in re.findall(r'data-ref="(\w+)" x1="[\d.]+" y1="([\d.]+)"', svg)}
+    assert ys["Max"] < ys["Typical"] < ys["Min"]  # SVG y grows downwards, so larger readings sit higher
+
+
+def test_trend_data_stays_inside_the_plot_even_when_a_reading_leaves_the_scale(press):
+    svg = trend_for(press.columns, press.frame, "Pump_Vibration", press.n_rows)  # peaks at 3.34 on a 0 to 3 scale
+    for cy in re.findall(r'class="marker" cx="[\d.]+" cy="([\d.]+)"', svg):
+        assert 62.0 <= float(cy) <= 304.0

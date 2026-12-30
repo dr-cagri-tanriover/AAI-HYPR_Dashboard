@@ -27,6 +27,8 @@ html { font-size: 18px; }                       /* scales every rem-based Stream
 [data-testid="stProgressBarTrack"] > div { background-color: #1c83e1; }
 /* Line between the two rows of indicators; the bottom margin gives the second row some clearance. */
 hr.indicator-separator { border: none; border-top: 3px solid #8a8f98; margin: 0.4rem 0 1.4rem 0; }
+/* Heavier line between all the meters and the trend charts. */
+hr.section-separator { border: none; border-top: 5px solid #8a8f98; margin: 1.2rem 0 0.6rem 0; }
 </style>
 """
 
@@ -109,8 +111,19 @@ def indicator_svg(name: str, value: float, spec: ColumnSpec) -> str:
     return visuals.thermometer_svg(value, spec, visuals.SCALES[name], visuals.THEMES[name])
 
 
+def render_trends(press: PressData, state: PlaybackState) -> None:
+    """Six line charts, three per row, of the rows shown so far (up to and including the current row)."""
+    shown = press.frame.iloc[: state.row]
+    times = shown[TIME_COLUMN].tolist()
+    time_spec = press.columns[TIME_COLUMN]
+    for names in INDICATOR_ROWS:
+        for column, name in zip(st.columns(len(names)), names):
+            svg = visuals.trend_svg(times, shown[name].tolist(), press.columns[name], time_spec)
+            column.markdown(svg, unsafe_allow_html=True)
+
+
 def render_data(press: PressData, state: PlaybackState) -> None:
-    """Progress, dial and thermometers for the current row."""
+    """Progress, dial and thermometers for the current row, then the trend charts."""
     if state.row == 0:
         st.info("Press Start to begin playback.")
         return
@@ -144,6 +157,11 @@ def render_data(press: PressData, state: PlaybackState) -> None:
                 indicator_svg(name, float(row[name]), press.columns[name]),
                 unsafe_allow_html=True,  # st.html strips SVG, st.markdown keeps it
             )
+
+    # A heavier line, then the history of every reading so far.
+    st.markdown("<hr class='section-separator'>", unsafe_allow_html=True)
+    st.markdown("#### Reading trends")
+    render_trends(press, state)
 
 
 def playback_view(press: PressData, speed: float) -> None:

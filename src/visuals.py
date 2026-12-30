@@ -274,3 +274,140 @@ def thermometer_svg(value: float, spec: ColumnSpec, scale: tuple[float, float], 
         + "".join(parts)
         + "</svg>"
     )
+
+
+# ---- trend line charts (inline SVG) ------------------------------------------
+
+_TREND_W, _TREND_H = 640, 380
+_PLOT_L, _PLOT_R = 78.0, 520.0  # left and right edge of the plot area
+_PLOT_T, _PLOT_B = 62.0, 304.0  # top and bottom edge of the plot area
+_TREND_LINE = "#263238"  # the data line; the markers carry the green / red status
+
+# The three reference lines: colour and dash pattern, so they differ without relying on colour alone.
+# "Average" in the request is the Typical limit of the file header.
+_REFERENCE_LINES: tuple[tuple[str, str, str, str], ...] = (
+    # label, dash pattern, colour, which limit
+    ("Max", "10 5", "#00796b", "maximum"),
+    ("Typical", "2 5", "#7b1fa2", "typical"),
+    ("Min", "10 5", "#1565c0", "minimum"),
+)
+
+
+def nice_ticks(low: float, high: float, target: int = 5) -> list[float]:
+    """Round tick values (1, 2, 5 times a power of ten) that cover most of ``low`` to ``high``."""
+    span = high - low
+    if span <= 0:
+        return [low]
+    raw = span / target
+    magnitude = 10 ** math.floor(math.log10(raw))
+    step = next(m * magnitude for m in (1, 2, 5, 10) if m * magnitude >= raw)
+    first = math.ceil(low / step - 1e-9)
+    last = math.floor(high / step + 1e-9)
+    return [round(i * step, 10) for i in range(first, last + 1)]
+
+
+def trend_y_range(values: list[float], limits: Limits, scale: tuple[float, float]) -> tuple[float, float]:
+    """The meter's scale, widened when the readings shown so far or the limits fall outside it."""
+    low, high = scale
+    seen = [*values, limits.minimum, limits.typical, limits.maximum]
+    lowest, highest = min(seen), max(seen)
+    pad = 0.05 * (high - low)
+    if lowest < low:
+        low = lowest - pad
+    if highest > high:
+        high = highest + pad
+    return low, high
+
+
+def trend_x_range(times: list[float]) -> tuple[float, float]:
+    """The sample times shown so far, with a little room so the end markers are not clipped."""
+    first, last = times[0], times[-1]
+    pad = 0.04 * (last - first) if last > first else 1.0
+    return first - pad, last + pad
+
+
+def _spread_labels(ys: list[float], gap: float) -> list[float]:
+    """Move labels (given top to bottom by y) apart so none is closer than ``gap`` to the one above."""
+    placed: list[float] = []
+    for y in ys:
+        placed.append(max(y, placed[-1] + gap) if placed else y)
+    return placed
+
+
+def trend_svg(times: list[float], values: list[float], spec: ColumnSpec, time_spec: ColumnSpec,
+              scale: tuple[float, float] | None = None) -> str:
+    """Line chart of one reading against Sample_Time, with a marker per sample.
+
+    ``times`` and ``values`` hold only the rows shown so far. Three horizontal lines mark the
+    Max, Typical and Min limits of the file header. Markers are green in range and red outside.
+    """
+    limits = spec.limits
+    y_low, y_high = trend_y_range(values, limits, scale or SCALES[spec.name])
+    x_low, x_high = trend_x_range(times)
+
+    def px(t: float) -> float:
+        return _PLOT_L + (t - x_low) / (x_high - x_low) * (_PLOT_R - _PLOT_L)
+
+    def py(v: float) -> float:
+        return _PLOT_B - (v - y_low) / (y_high - y_low) * (_PLOT_B - _PLOT_T)
+
+    unit = escape(spec.unit)
+    parts: list[str] = [_icon(spec.name, 8, 8, 60, 40)]
+    parts.append(
+        f'<text x="{(_PLOT_L + _PLOT_R) / 2:.0f}" y="38" font-size="25" font-weight="700" fill="currentColor" '
+        f'text-anchor="middle">{escape(spec.name.replace("_", " "))} ({unit})</text>'
+    )
+    parts.append(f'<rect x="{_PLOT_L}" y="{_PLOT_T}" width="{_PLOT_R - _PLOT_L}" height="{_PLOT_B - _PLOT_T}" fill="{GREY}" fill-opacity="0.07"/>')
+
+    # Grid lines and tick labels.
+    for tick in nice_ticks(y_low, y_high):
+        y = py(tick)
+        parts.append(f'<line x1="{_PLOT_L}" y1="{y:.1f}" x2="{_PLOT_R}" y2="{y:.1f}" stroke="{GREY}" stroke-opacity="0.3" stroke-width="1"/>')
+        parts.append(f'<text x="{_PLOT_L - 8}" y="{y + 6:.1f}" font-size="17" fill="currentColor" text-anchor="end">{tick:g}</text>')
+    for tick in nice_ticks(x_low, x_high):
+        x = px(tick)
+        parts.append(f'<line x1="{x:.1f}" y1="{_PLOT_T}" x2="{x:.1f}" y2="{_PLOT_B}" stroke="{GREY}" stroke-opacity="0.3" stroke-width="1"/>')
+        parts.append(f'<text x="{x:.1f}" y="{_PLOT_B + 24}" font-size="17" fill="currentColor" text-anchor="middle">{tick:g}</text>')
+    parts.append(f'<rect x="{_PLOT_L}" y="{_PLOT_T}" width="{_PLOT_R - _PLOT_L}" height="{_PLOT_B - _PLOT_T}" fill="none" stroke="{GREY}" stroke-width="2"/>')
+
+    # Axis titles.
+    parts.append(
+        f'<text x="{(_PLOT_L + _PLOT_R) / 2:.0f}" y="{_TREND_H - 24}" font-size="19" fill="currentColor" text-anchor="middle">'
+        f'{escape(time_spec.name.replace("_", " "))} ({escape(time_spec.unit)})</text>'
+    )
+    parts.append(
+        f'<text transform="translate(20 {(_PLOT_T + _PLOT_B) / 2:.0f}) rotate(-90)" font-size="19" fill="currentColor" '
+        f'text-anchor="middle">{unit}</text>'
+    )
+
+    # Reference lines, labelled at the right edge. Labels are spread apart if the limits are close.
+    ordered = sorted(
+        ((py(getattr(limits, attr)), label, dash, color, getattr(limits, attr)) for label, dash, color, attr in _REFERENCE_LINES),
+        key=lambda item: item[0],
+    )
+    label_ys = _spread_labels([item[0] for item in ordered], 22.0)
+    for (y, label, dash, color, limit), label_y in zip(ordered, label_ys):
+        parts.append(
+            f'<line class="ref-line" data-ref="{label}" x1="{_PLOT_L}" y1="{y:.1f}" x2="{_PLOT_R}" y2="{y:.1f}" '
+            f'stroke="{color}" stroke-width="3" stroke-dasharray="{dash}"/>'
+        )
+        parts.append(
+            f'<text x="{_PLOT_R + 8}" y="{label_y + 6:.1f}" font-size="18" font-weight="700" fill="{color}">{label} {limit:g}</text>'
+        )
+
+    # The data: a line through every sample so far, then a marker on each.
+    points = [(px(t), py(v)) for t, v in zip(times, values)]
+    if len(points) > 1:
+        path = " ".join(f"{x:.1f},{y:.1f}" for x, y in points)
+        parts.append(f'<polyline class="data-line" points="{path}" fill="none" stroke="{_TREND_LINE}" stroke-width="3" stroke-linejoin="round"/>')
+    for (x, y), v in zip(points, values):
+        color = status_color(v, limits, spec.decimals)
+        parts.append(f'<circle class="marker" cx="{x:.1f}" cy="{y:.1f}" r="5.5" fill="{color}" stroke="#ffffff" stroke-width="1.5"/>')
+
+    latest = f"{values[-1]:.{spec.decimals}f}"
+    return (
+        f'<svg viewBox="0 0 {_TREND_W} {_TREND_H}" xmlns="http://www.w3.org/2000/svg" style="width:100%" role="img" '
+        f'aria-label="{escape(spec.name)} trend, {len(values)} samples, latest {latest} {unit}">'
+        + "".join(parts)
+        + "</svg>"
+    )
